@@ -90,4 +90,48 @@ describe('scoreTokenDiligence deterministic CoinGecko + Solana RPC risk scoring'
     expect(move.buyPressureRatio).toBe(0.75);
     expect(move.turnoverToLiquidityRatio).toBe(4);
   });
+
+  it('uses CoinGecko /info holder concentration fallback, flags <24h pools, extreme FDV/liq ratio, and parabolic spikes', () => {
+    const recentPool = new Date(Date.now() - 4 * 3_600_000).toISOString();
+    const report = scoreTokenDiligence(
+      {
+        ...BASE_MARKET,
+        fdvUsd: 30_000_000,
+        reserveUsd: 100_000, // 300x FDV/liq -> HIGH
+        volume24hUsd: 2_000_000, // 20x turnover
+        priceChange24hPct: 350, // parabolic -> MEDIUM
+        poolCreatedAt: recentPool, // <24h -> MEDIUM
+        coingeckoTop10Pct: 52.4,
+        holderCount: 120,
+        gtScore: 38.5,
+      },
+      { ...BASE_ONCHAIN, top1Pct: null, top10Pct: null },
+    );
+
+    expect(report.resolvedTop10Pct).toBe(52.4);
+    const codes = report.evidence.map((e) => e.code);
+    expect(codes).toEqual(
+      expect.arrayContaining([
+        'MODERATE_TOP10_CONCENTRATION',
+        'NEW_POOL_UNDER_24H',
+        'THIN_EXIT_LIQUIDITY_RATIO',
+        'EXTREME_PARABOLIC_VOLATILITY',
+        'THIN_HOLDER_BASE',
+        'LOW_COINGECKO_GT_SCORE',
+      ]),
+    );
+    expect(report.safetyScore).toBeLessThan(35);
+    expect(report.verdict).toBe('AVOID');
+  });
+
+  it('penalizes unavailable holder distribution instead of silently scoring 100', () => {
+    const report = scoreTokenDiligence(
+      BASE_MARKET,
+      { ...BASE_ONCHAIN, top1Pct: null, top10Pct: null },
+      '2026-12-11T00:00:00Z',
+    );
+    expect(report.resolvedTop10Pct).toBeNull();
+    expect(report.safetyScore).toBe(95);
+    expect(report.evidence.map((e) => e.code)).toContain('HOLDER_CONCENTRATION_UNAVAILABLE');
+  });
 });

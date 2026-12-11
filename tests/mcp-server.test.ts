@@ -2,11 +2,11 @@ import { describe, expect, it } from 'vitest';
 import { MCP_TOOLS, handleMcpRequest } from '../src/mcp-server.js';
 
 describe('solana-longtail-agent MCP server', () => {
-  it('responds cleanly to initialize and lists all 4 CoinGecko+Solana tools', async () => {
+  it('responds cleanly to initialize and lists all 5 CoinGecko+Solana tools', async () => {
     const init = await handleMcpRequest({ jsonrpc: '2.0', id: 1, method: 'initialize' });
     expect(init?.result).toMatchObject({
       protocolVersion: '2024-11-05',
-      serverInfo: { name: 'solana-longtail-agent-mcp' },
+      serverInfo: { name: 'solana-longtail-agent-mcp', version: '0.2.0' },
     });
 
     const listed = await handleMcpRequest({ jsonrpc: '2.0', id: 2, method: 'tools/list' });
@@ -16,6 +16,7 @@ describe('solana-longtail-agent MCP server', () => {
       'scout_solana_pools',
       'explain_token_move',
       'audit_solana_treasury',
+      'batch_screen_solana_pools',
     ]);
   });
 

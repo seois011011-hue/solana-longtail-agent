@@ -31,6 +31,11 @@ export interface TokenMarketSnapshot {
   txns24hBuys: number;
   txns24hSells: number;
   poolCreatedAt: string | null;
+  gtScore?: number | null;
+  holderCount?: number | null;
+  coingeckoTop10Pct?: number | null;
+  coingeckoMintAuthority?: string | null;
+  coingeckoFreezeAuthority?: string | null;
 }
 
 export interface PoolScoutItem {
@@ -67,6 +72,7 @@ export interface DiligenceReport {
   name: string;
   verdict: DiligenceVerdict;
   safetyScore: number;
+  resolvedTop10Pct?: number | null;
   market: TokenMarketSnapshot;
   onchain: OnchainMintAudit;
   evidence: EvidenceItem[];
@@ -104,5 +110,24 @@ export interface TreasuryAuditReport {
   verdict: DiligenceVerdict;
   findings: EvidenceItem[];
   recommendations: string[];
+  generatedAt: string;
+}
+
+export interface PoolScreenItem {
+  pool: PoolScoutItem;
+  verdict: DiligenceVerdict | 'ERROR';
+  safetyScore: number;
+  top10Pct: number | null;
+  holderCount: number | null;
+  gtScore: number | null;
+  primaryDriver: string;
+  topRiskCode: string | null;
+  error?: string;
+}
+
+export interface BatchScreenReport {
+  attribution: typeof COINGECKO_ATTRIBUTION;
+  mode: 'trending' | 'new';
+  screened: PoolScreenItem[];
   generatedAt: string;
 }

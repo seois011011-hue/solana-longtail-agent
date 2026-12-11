@@ -1,31 +1,25 @@
 #!/usr/bin/env node
 import {
-  fetchSolanaMintPricesUsd,
   fetchSolanaPools,
   fetchSolanaTokenMarket,
 } from './coingecko.js';
 import { startMcpStdioServer } from './mcp-server.js';
 import {
   attributeTokenMove,
-  auditSolanaTreasury,
   scoreTokenDiligence,
 } from './risk-engine.js';
-import { auditSolanaMint, fetchSolanaWalletHoldings } from './solana-rpc.js';
-
-const KNOWN_STABLECOINS = new Set([
-  'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v',
-  'Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB',
-  '2b1kV6DkPAnxd5ixfnxCpjxmKwqjjaYmCZfHsFu24GXo',
-]);
+import { auditLiveWalletTreasury, screenSolanaPools } from './screener.js';
+import { auditSolanaMint } from './solana-rpc.js';
 
 async function main(): Promise<void> {
   const [cmd, arg, ...rest] = process.argv.slice(2);
   if (!cmd || cmd === '--help' || cmd === '-h') {
     console.log(
       [
-        'solana-longtail-agent — Data by CoinGecko API + Live Solana Mainnet RPC',
+        'solana-longtail-agent v0.2.0 — Data by CoinGecko API + Live Solana Mainnet RPC',
         'Commands:',
         '  scout [--mode trending|new]   Discover trending/new Solana DEX pools',
+        '  screen [--mode trending|new]  Rank top pools by CoinGecko + RPC safetyScore',
         '  diligence <mint>               Run full on-chain + market due diligence',
         '  why <mint>                     Explain causal drivers behind recent price action',
         '  treasury <wallet>              Audit live Solana wallet concentration & runway',
@@ -46,6 +40,17 @@ async function main(): Promise<void> {
       arg === 'new' || (modeIdx !== -1 && rest[modeIdx + 1] === 'new') ? 'new' : 'trending';
     const pools = await fetchSolanaPools(mode, 10);
     console.log(JSON.stringify({ attribution: 'Data by CoinGecko API', mode, pools }, null, 2));
+    return;
+  }
+
+  if (cmd === 'screen') {
+    const allArgs = [arg, ...rest].filter((v): v is string => Boolean(v));
+    const modeIdx = allArgs.indexOf('--mode');
+    const limitIdx = allArgs.indexOf('--limit');
+    const mode = modeIdx !== -1 && allArgs[modeIdx + 1] === 'new' ? 'new' : 'trending';
+    const limit = limitIdx !== -1 ? Number(allArgs[limitIdx + 1]) || 4 : 4;
+    const report = await screenSolanaPools(mode, limit);
+    console.log(JSON.stringify(report, null, 2));
     return;
   }
 
@@ -71,15 +76,7 @@ async function main(): Promise<void> {
 
   if (cmd === 'treasury') {
     if (!arg) throw new Error('Usage: solana-longtail-agent treasury <wallet>');
-    const balances = await fetchSolanaWalletHoldings(arg);
-    const prices = await fetchSolanaMintPricesUsd(balances.map((b) => b.mint));
-    const holdings = balances.map((b) => ({
-      mint: b.mint,
-      symbol: b.symbolHint ?? `${b.mint.slice(0, 4)}...`,
-      usdValue: Number((b.uiAmount * (prices[b.mint] ?? (KNOWN_STABLECOINS.has(b.mint) ? 1 : 0))).toFixed(2)),
-      isStablecoin: KNOWN_STABLECOINS.has(b.mint),
-    }));
-    console.log(JSON.stringify(auditSolanaTreasury(holdings), null, 2));
+    console.log(JSON.stringify(await auditLiveWalletTreasury(arg), null, 2));
     return;
   }
 

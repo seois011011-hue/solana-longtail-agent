@@ -6,7 +6,17 @@ export const COINGECKO_V3_BASE = 'https://api.coingecko.com/api/v3';
 export interface CoinGeckoClientOptions {
   apiKey?: string;
   timeoutMs?: number;
+  retryDelayMs?: number;
   fetchImpl?: typeof fetch;
+}
+
+const poolsCache = new Map<string, { ts: number; data: PoolScoutItem[] }>();
+const poolSnapshotSeedCache = new Map<string, { ts: number; data: TokenMarketSnapshot }>();
+const marketCache = new Map<string, { ts: number; data: TokenMarketSnapshot }>();
+const CACHE_TTL_MS = 30_000;
+
+function sleep(ms: number): Promise<void> {
+  return ms > 0 ? new Promise((resolve) => setTimeout(resolve, ms)) : Promise.resolve();
 }
 
 function toNum(v: unknown, fallback = 0): number {
@@ -38,19 +48,34 @@ async function fetchJson<T>(
     headers['x-cg-demo-api-key'] = key;
   }
 
+  const baseDelayMs = options.retryDelayMs ?? (options.fetchImpl ? 0 : 1_500);
   let lastErr: unknown;
-  for (let attempt = 0; attempt < 2; attempt += 1) {
+  for (let attempt = 0; attempt < 3; attempt += 1) {
     try {
       const res = await fetchFn(url, {
         headers,
         signal: AbortSignal.timeout(options.timeoutMs ?? 12_000),
       });
+      if (res.status === 429 || res.status === 502 || res.status === 503) {
+        if (attempt < 2) {
+          const retryAfterSec = Number(res.headers.get('retry-after') ?? '0');
+          const waitMs =
+            Number.isFinite(retryAfterSec) && retryAfterSec > 0
+              ? retryAfterSec * 1_000
+              : baseDelayMs * (attempt + 1);
+          await sleep(waitMs);
+          continue;
+        }
+      }
       if (!res.ok) {
         throw new Error(`CoinGecko API HTTP ${res.status} for ${url}`);
       }
       return (await res.json()) as T;
     } catch (err) {
       lastErr = err;
+      if (attempt < 2 && baseDelayMs > 0) {
+        await sleep(baseDelayMs * (attempt + 1));
+      }
     }
   }
   throw lastErr instanceof Error ? lastErr : new Error(String(lastErr));
@@ -128,21 +153,50 @@ export async function fetchSolanaPools(
   limit = 10,
   options: CoinGeckoClientOptions = {},
 ): Promise<PoolScoutItem[]> {
+  const safeLimit = Math.max(1, Math.min(20, Math.round(limit)));
+  if (!options.fetchImpl) {
+    const cached = poolsCache.get(mode);
+    if (cached && Date.now() - cached.ts < CACHE_TTL_MS) {
+      return cached.data.slice(0, safeLimit);
+    }
+  }
   const endpoint = mode === 'new' ? 'new_pools' : 'trending_pools';
   const payload = await fetchJson<GtPoolsResponse>(
     `${GECKO_TERMINAL_BASE}/networks/solana/${endpoint}?page=1`,
     options,
   );
-  return (payload.data ?? []).slice(0, limit).map(parsePoolScout);
+  const rawList = payload.data ?? [];
+  const allPools = rawList.map(parsePoolScout);
+  if (!options.fetchImpl) {
+    const now = Date.now();
+    poolsCache.set(mode, { ts: now, data: allPools });
+    for (const rawPool of rawList) {
+      const snap = parsePoolToSnapshot(rawPool);
+      if (snap.mint && !poolSnapshotSeedCache.has(snap.mint)) {
+        poolSnapshotSeedCache.set(snap.mint, { ts: now, data: snap });
+      }
+    }
+  }
+  return allPools.slice(0, safeLimit);
 }
 
-/** Fetches market snapshot & highest-liquidity Solana pool metrics for a token mint address. */
+/** Fetches market snapshot, highest-liquidity Solana pool metrics, and CoinGecko Onchain `/info` holder/GT-Score telemetry. */
 export async function fetchSolanaTokenMarket(
   mint: string,
   options: CoinGeckoClientOptions = {},
 ): Promise<TokenMarketSnapshot> {
-  const encodedMint = encodeURIComponent(mint.trim());
-  const [tokenRes, poolsRes] = await Promise.all([
+  const cleanMint = mint.trim();
+  if (!options.fetchImpl) {
+    const cached = marketCache.get(cleanMint);
+    if (cached && Date.now() - cached.ts < CACHE_TTL_MS) {
+      return cached.data;
+    }
+  }
+  const encodedMint = encodeURIComponent(cleanMint);
+  const seeded = !options.fetchImpl ? poolSnapshotSeedCache.get(cleanMint) : undefined;
+  const freshSeed = seeded && Date.now() - seeded.ts < CACHE_TTL_MS ? seeded.data : undefined;
+
+  const [tokenRes, poolsRes, infoRes] = await Promise.all([
     fetchJson<{ data?: { attributes?: Record<string, unknown> } }>(
       `${GECKO_TERMINAL_BASE}/networks/solana/tokens/${encodedMint}`,
       options,
@@ -150,20 +204,30 @@ export async function fetchSolanaTokenMarket(
     fetchJson<GtPoolsResponse>(
       `${GECKO_TERMINAL_BASE}/networks/solana/tokens/${encodedMint}/pools?page=1`,
       options,
-    ),
+    ).catch((err) => {
+      if (freshSeed) return { data: undefined };
+      throw err;
+    }),
+    fetchJson<{ data?: { attributes?: Record<string, unknown> } }>(
+      `${GECKO_TERMINAL_BASE}/networks/solana/tokens/${encodedMint}/info`,
+      options,
+    ).catch(() => ({ data: undefined })),
   ]);
 
   const tokenAttr = tokenRes.data?.attributes ?? {};
+  const infoAttr = infoRes.data?.attributes ?? {};
   const topPool = (poolsRes.data ?? [])[0];
-  if (!topPool) {
+  if (!topPool && !freshSeed) {
     throw new Error(`No Solana DEX pools found via CoinGecko Onchain API for mint ${mint}`);
   }
 
-  const snap = parsePoolToSnapshot(
-    topPool,
-    mint.trim(),
-    typeof tokenAttr.name === 'string' ? tokenAttr.name : undefined,
-  );
+  const snap = topPool
+    ? parsePoolToSnapshot(
+        topPool,
+        cleanMint,
+        typeof tokenAttr.name === 'string' ? tokenAttr.name : undefined,
+      )
+    : { ...freshSeed! };
   if (typeof tokenAttr.symbol === 'string' && tokenAttr.symbol.trim()) {
     snap.symbol = tokenAttr.symbol.trim();
   }
@@ -176,6 +240,25 @@ export async function fetchSolanaTokenMarket(
   if (snap.marketCapUsd === null && tokenAttr.market_cap_usd) {
     snap.marketCapUsd = toNullableNum(tokenAttr.market_cap_usd);
   }
+
+  const holders = (infoAttr.holders as Record<string, unknown> | undefined) ?? {};
+  const dist = (holders.distribution_percentage as Record<string, unknown> | undefined) ?? {};
+  snap.gtScore = toNullableNum(infoAttr.gt_score);
+  snap.holderCount = toNullableNum(holders.count);
+  snap.coingeckoTop10Pct = toNullableNum(dist.top_10);
+  snap.coingeckoMintAuthority =
+    typeof infoAttr.mint_authority === 'string' && infoAttr.mint_authority !== 'no'
+      ? infoAttr.mint_authority
+      : null;
+  snap.coingeckoFreezeAuthority =
+    typeof infoAttr.freeze_authority === 'string' && infoAttr.freeze_authority !== 'no'
+      ? infoAttr.freeze_authority
+      : null;
+
+  if (!options.fetchImpl) {
+    marketCache.set(cleanMint, { ts: Date.now(), data: snap });
+  }
+
   return snap;
 }
 

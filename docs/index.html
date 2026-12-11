@@ -95,10 +95,11 @@
 
     <div class="grid">
       <section class="card">
-        <h2>1. Solana Long-Tail Pool Scout (Data by CoinGecko API)</h2>
+        <h2>1. Solana Long-Tail Pool Scout &amp; Batch Screener (Data by CoinGecko API)</h2>
         <div class="row">
           <button id="scoutTrendingBtn" class="primary" type="button">Scout Trending Pools</button>
           <button id="scoutNewBtn" type="button">Scout New Pools</button>
+          <button id="screenPoolsBtn" type="button">Screen Top 3 Pools</button>
           <span id="scoutStatus" class="sub"></span>
         </div>
         <div id="poolsList"></div>
@@ -131,7 +132,11 @@
         <div id="moveCauses"></div>
 
         <h2 style="margin-top:18px;">4. Treasury Runway &amp; Concentration Auditor</h2>
-        <div class="sub" style="margin-bottom:6px;">Paste JSON holdings (`symbol`, `usdValue`, `isStablecoin`, `reserveUsd`, `mintAuthorityActive`):</div>
+        <div class="sub" style="margin-bottom:6px;">Audit a live Solana wallet (SPL + Token-2022 + CoinGecko pricing) or edit JSON holdings below:</div>
+        <div class="row">
+          <input id="walletInput" placeholder="Enter Solana wallet pubkey (e.g. Foundation/DAO vault)" style="flex:1;" />
+          <button id="auditWalletBtn" type="button">Audit Live Wallet</button>
+        </div>
         <textarea id="treasuryInput"></textarea>
         <div class="row" style="margin-top:8px;">
           <button id="auditTreasuryBtn" class="primary" type="button">Audit Treasury Policy</button>
@@ -159,10 +164,20 @@
     const moveSummary = document.getElementById('moveSummary');
     const moveCauses = document.getElementById('moveCauses');
     const copyStatus = document.getElementById('copyStatus');
+    const walletInput = document.getElementById('walletInput');
     const treasuryInput = document.getElementById('treasuryInput');
     const treasuryBadge = document.getElementById('treasuryBadge');
     const treasuryOut = document.getElementById('treasuryOut');
     let latestDiligence = null;
+
+    function escapeHtml(value) {
+      return String(value ?? '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#39;');
+    }
 
     treasuryInput.value = JSON.stringify([
       { mint: 'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v', symbol: 'USDC', usdValue: 15000, isStablecoin: true },
@@ -174,18 +189,21 @@
       latestDiligence = res;
       const d = res.diligence;
       const m = res.moveAttribution;
+      const top10 = d.resolvedTop10Pct ?? d.onchain.top10Pct ?? d.market.coingeckoTop10Pct;
+      const gtText = d.market.gtScore != null ? d.market.gtScore.toFixed(1) : 'n/a';
+      const holdersText = d.market.holderCount != null ? d.market.holderCount.toLocaleString('en-US') : 'n/a';
       tokenTitle.textContent = `${d.symbol} (${d.name}) — Score ${d.safetyScore}/100`;
       verdictBadge.textContent = d.verdict;
-      verdictBadge.className = `badge ${d.verdict}`;
-      diligenceMeta.textContent = `${res.attribution} | Mode: ${res.sourceMode} | Reserve: $${d.market.reserveUsd.toFixed(0)} | MintAuth: ${d.onchain.mintAuthority || 'revoked'} | FreezeAuth: ${d.onchain.freezeAuthority || 'revoked'} | Top10: ${d.onchain.top10Pct ?? 'n/a'}%`;
+      verdictBadge.className = `badge ${escapeHtml(d.verdict)}`;
+      diligenceMeta.textContent = `${res.attribution} | Mode: ${res.sourceMode} | Reserve: $${d.market.reserveUsd.toFixed(0)} | Top10: ${top10 != null ? top10.toFixed(1) : 'n/a'}% | Holders: ${holdersText} | GT Score: ${gtText} | MintAuth: ${d.onchain.mintAuthority || 'revoked'}`;
 
       evidenceBox.innerHTML = d.evidence
-        .map((e) => `<div class="ev ${e.severity}"><strong>[${e.code}]</strong> (${e.source}) — ${e.message}</div>`)
+        .map((e) => `<div class="ev ${escapeHtml(e.severity)}"><strong>[${escapeHtml(e.code)}]</strong> (${escapeHtml(e.source)}) — ${escapeHtml(e.message)}</div>`)
         .join('');
 
       moveSummary.textContent = `${m.summary} [${m.attribution}]`;
       moveCauses.innerHTML = m.causes
-        .map((c) => `<div class="ev ${c.severity}"><strong>${c.metric}:</strong> ${c.value} — ${c.message}</div>`)
+        .map((c) => `<div class="ev ${escapeHtml(c.severity)}"><strong>${escapeHtml(c.metric)}:</strong> ${escapeHtml(c.value)} — ${escapeHtml(c.message)}</div>`)
         .join('');
     }
 
@@ -203,10 +221,10 @@
         poolsList.innerHTML = pools.map((p) => `
           <div class="pool-item">
             <div>
-              <strong>${p.pairName}</strong> (${p.dexName})<br />
+              <strong>${escapeHtml(p.pairName)}</strong> (${escapeHtml(p.dexName)})<br />
               <span class="sub">Liq: $${p.reserveUsd.toFixed(0)} | Vol24h: $${p.volume24hUsd.toFixed(0)} | 24h: ${p.priceChange24hPct.toFixed(1)}%</span>
             </div>
-            <button type="button" data-audit-mint="${p.baseTokenMint}">Audit</button>
+            <button type="button" data-audit-mint="${escapeHtml(p.baseTokenMint)}">Audit</button>
           </div>
         `).join('');
         poolsList.querySelectorAll('button[data-audit-mint]').forEach((btn) => {
@@ -221,26 +239,73 @@
       }
     }
 
+    async function runBatchScreen() {
+      scoutStatus.textContent = 'Screening top 3 trending pools (CoinGecko + Solana RPC)...';
+      try {
+        const report = await agent.screenSolanaPools('trending', 3);
+        scoutStatus.textContent = `Screened ${report.screened.length} pools (ranked safest first)`;
+        poolsList.innerHTML = report.screened.map((s) => `
+          <div class="pool-item">
+            <div>
+              <strong>${escapeHtml(s.pool.pairName)}</strong> — <span class="badge ${escapeHtml(s.verdict)}">${escapeHtml(s.verdict)} (${s.safetyScore}/100)</span><br />
+              <span class="sub">Top10: ${s.top10Pct != null ? s.top10Pct.toFixed(1) : 'n/a'}% | Holders: ${s.holderCount ?? 'n/a'} | GT: ${s.gtScore != null ? s.gtScore.toFixed(1) : 'n/a'} | ${escapeHtml(s.primaryDriver)}</span>
+            </div>
+            <button type="button" data-audit-mint="${escapeHtml(s.pool.baseTokenMint)}">Audit</button>
+          </div>
+        `).join('');
+        poolsList.querySelectorAll('button[data-audit-mint]').forEach((btn) => {
+          btn.addEventListener('click', () => {
+            const m = btn.getAttribute('data-audit-mint');
+            mintInput.value = m;
+            inspectMint(m);
+          });
+        });
+      } catch (err) {
+        scoutStatus.textContent = `Screen error: ${err.message || err}`;
+      }
+    }
+
     function runTreasuryAudit() {
       try {
         const holdings = JSON.parse(treasuryInput.value);
         const report = agent.auditSolanaTreasury(holdings);
         treasuryBadge.textContent = report.verdict;
-        treasuryBadge.className = `badge ${report.verdict}`;
+        treasuryBadge.className = `badge ${escapeHtml(report.verdict)}`;
         treasuryOut.textContent = JSON.stringify(report, null, 2);
       } catch (err) {
         treasuryOut.textContent = `JSON error: ${err.message || err}`;
       }
     }
 
+    async function runLiveWalletAudit() {
+      const wallet = walletInput.value.trim();
+      if (!wallet) {
+        treasuryOut.textContent = 'Enter a Solana wallet pubkey first.';
+        return;
+      }
+      treasuryOut.textContent = 'Fetching live SPL + Token-2022 balances and CoinGecko USD prices...';
+      try {
+        const report = await agent.auditLiveWalletTreasury(wallet);
+        treasuryBadge.textContent = report.verdict;
+        treasuryBadge.className = `badge ${escapeHtml(report.verdict)}`;
+        treasuryOut.textContent = JSON.stringify(report, null, 2);
+      } catch (err) {
+        treasuryBadge.textContent = 'CAUTION';
+        treasuryBadge.className = 'badge CAUTION';
+        treasuryOut.textContent = `Live wallet audit error: ${err.message || err}`;
+      }
+    }
+
     async function copyMemo() {
       if (!latestDiligence) return;
       const d = latestDiligence.diligence;
+      const top10 = d.resolvedTop10Pct ?? d.onchain.top10Pct ?? d.market.coingeckoTop10Pct;
       const md = [
         `### Solana Long-Tail Diligence: ${d.symbol} (${d.mint})`,
         `- Attribution: ${d.attribution}`,
         `- Verdict: **${d.verdict}** (Safety Score: ${d.safetyScore}/100)`,
         `- Liquidity: $${d.market.reserveUsd.toFixed(2)} | 24h Volume: $${d.market.volume24hUsd.toFixed(2)}`,
+        `- Holders: ${d.market.holderCount ?? 'n/a'} | Top-10%: ${top10 ?? 'n/a'}% | GT Score: ${d.market.gtScore ?? 'n/a'}`,
         `- Mint Authority: ${d.onchain.mintAuthority || 'Revoked'} | Freeze Authority: ${d.onchain.freezeAuthority || 'Revoked'}`,
         `- Causal Driver: ${latestDiligence.moveAttribution.summary}`,
         ...d.evidence.map((e) => `  - [${e.severity}] ${e.code}: ${e.message}`),
@@ -255,8 +320,10 @@
 
     document.getElementById('scoutTrendingBtn').addEventListener('click', () => loadPools('trending'));
     document.getElementById('scoutNewBtn').addEventListener('click', () => loadPools('new'));
+    document.getElementById('screenPoolsBtn').addEventListener('click', runBatchScreen);
     document.getElementById('auditMintBtn').addEventListener('click', () => inspectMint(mintInput.value.trim()));
     document.getElementById('auditTreasuryBtn').addEventListener('click', runTreasuryAudit);
+    document.getElementById('auditWalletBtn').addEventListener('click', runLiveWalletAudit);
     document.getElementById('copyMemoBtn').addEventListener('click', copyMemo);
     document.querySelectorAll('button[data-mint-key]').forEach((btn) => {
       btn.addEventListener('click', () => {

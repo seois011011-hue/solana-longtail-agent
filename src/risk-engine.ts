@@ -128,26 +128,165 @@ export function scoreTokenDiligence(
     });
   }
 
-  if (onchain.top10Pct !== null && onchain.top10Pct >= 70) {
+  const resolvedTop10Pct = onchain.top10Pct ?? market.coingeckoTop10Pct ?? null;
+  const top10Source = onchain.top10Pct !== null ? 'solana-rpc' : 'coingecko';
+
+  if (resolvedTop10Pct !== null && resolvedTop10Pct >= 70) {
     score -= 20;
     evidence.push({
       code: 'CONCENTRATED_TOP10_HOLDERS',
       severity: 'HIGH',
-      source: 'solana-rpc',
+      source: top10Source,
       metric: 'top10Pct',
-      value: `${onchain.top10Pct.toFixed(2)}%`,
-      message: `Top 10 accounts control ${onchain.top10Pct.toFixed(2)}% of supply (>= 70%)`,
+      value: `${resolvedTop10Pct.toFixed(2)}%`,
+      message: `Top 10 accounts control ${resolvedTop10Pct.toFixed(2)}% of supply (>= 70%)`,
     });
-  } else if (onchain.top10Pct !== null && onchain.top10Pct >= 45) {
+  } else if (resolvedTop10Pct !== null && resolvedTop10Pct >= 45) {
     score -= 10;
     evidence.push({
       code: 'MODERATE_TOP10_CONCENTRATION',
       severity: 'MEDIUM',
-      source: 'solana-rpc',
+      source: top10Source,
       metric: 'top10Pct',
-      value: `${onchain.top10Pct.toFixed(2)}%`,
-      message: `Top 10 accounts hold ${onchain.top10Pct.toFixed(2)}% of supply`,
+      value: `${resolvedTop10Pct.toFixed(2)}%`,
+      message: `Top 10 accounts hold ${resolvedTop10Pct.toFixed(2)}% of supply`,
     });
+  } else if (resolvedTop10Pct !== null) {
+    evidence.push({
+      code: 'HEALTHY_HOLDER_DISTRIBUTION',
+      severity: 'INFO',
+      source: top10Source,
+      metric: 'top10Pct',
+      value: `${resolvedTop10Pct.toFixed(2)}%`,
+      message: `Top 10 accounts hold ${resolvedTop10Pct.toFixed(2)}% of supply (< 45%)`,
+    });
+  } else {
+    score -= 5;
+    evidence.push({
+      code: 'HOLDER_CONCENTRATION_UNAVAILABLE',
+      severity: 'MEDIUM',
+      source: 'derived',
+      metric: 'top10Pct',
+      value: 'unavailable',
+      message:
+        'Top-10 holder concentration unavailable from Solana RPC and CoinGecko /info; penalized as unverified distribution',
+    });
+  }
+
+  if (market.poolCreatedAt) {
+    const createdMs = Date.parse(market.poolCreatedAt);
+    const nowMs = Date.parse(nowIso);
+    if (Number.isFinite(createdMs) && Number.isFinite(nowMs) && nowMs >= createdMs) {
+      const ageHours = (nowMs - createdMs) / 3_600_000;
+      if (ageHours < 24) {
+        score -= 15;
+        evidence.push({
+          code: 'NEW_POOL_UNDER_24H',
+          severity: 'MEDIUM',
+          source: 'coingecko',
+          metric: 'poolAgeHours',
+          value: `${ageHours.toFixed(1)}h`,
+          message: `Pool is only ${ageHours.toFixed(1)}h old (< 24h early-rug risk window)`,
+        });
+      } else if (ageHours < 72) {
+        score -= 5;
+        evidence.push({
+          code: 'YOUNG_POOL_UNDER_72H',
+          severity: 'INFO',
+          source: 'coingecko',
+          metric: 'poolAgeHours',
+          value: `${ageHours.toFixed(1)}h`,
+          message: `Pool age is ${ageHours.toFixed(1)}h (< 72h)`,
+        });
+      }
+    }
+  }
+
+  if (market.fdvUsd !== null && market.reserveUsd > 0) {
+    const fdvToLiquidity = Number((market.fdvUsd / market.reserveUsd).toFixed(1));
+    if (fdvToLiquidity >= 250) {
+      score -= 25;
+      evidence.push({
+        code: 'THIN_EXIT_LIQUIDITY_RATIO',
+        severity: 'HIGH',
+        source: 'coingecko',
+        metric: 'fdvUsd / reserveUsd',
+        value: `${fdvToLiquidity}x`,
+        message: `FDV is ${fdvToLiquidity}x pool liquidity (>= 250x; severe exit slippage risk)`,
+      });
+    } else if (fdvToLiquidity >= 100) {
+      score -= 15;
+      evidence.push({
+        code: 'THIN_EXIT_LIQUIDITY_RATIO',
+        severity: 'MEDIUM',
+        source: 'coingecko',
+        metric: 'fdvUsd / reserveUsd',
+        value: `${fdvToLiquidity}x`,
+        message: `FDV is ${fdvToLiquidity}x pool liquidity (>= 100x; elevated exit slippage)`,
+      });
+    }
+  }
+
+  const turnover = market.reserveUsd > 0 ? market.volume24hUsd / market.reserveUsd : 0;
+  if (
+    Math.abs(market.priceChange24hPct) >= 200 ||
+    (Math.abs(market.priceChange24hPct) >= 100 && turnover >= 10)
+  ) {
+    score -= 10;
+    evidence.push({
+      code: 'EXTREME_PARABOLIC_VOLATILITY',
+      severity: 'MEDIUM',
+      source: 'coingecko',
+      metric: 'priceChange24hPct',
+      value: `${market.priceChange24hPct.toFixed(1)}% (${turnover.toFixed(1)}x turnover)`,
+      message: `Extreme 24h move (${market.priceChange24hPct.toFixed(1)}%) with ${turnover.toFixed(1)}x reserve turnover raises reversal risk`,
+    });
+  }
+
+  if (market.holderCount !== null && market.holderCount !== undefined) {
+    if (market.holderCount < 250) {
+      score -= 10;
+      evidence.push({
+        code: 'THIN_HOLDER_BASE',
+        severity: 'MEDIUM',
+        source: 'coingecko',
+        metric: 'holderCount',
+        value: String(market.holderCount),
+        message: `Token has only ${market.holderCount} holders (< 250)`,
+      });
+    } else {
+      evidence.push({
+        code: 'HOLDER_BASE',
+        severity: 'INFO',
+        source: 'coingecko',
+        metric: 'holderCount',
+        value: String(market.holderCount),
+        message: `Token has ${market.holderCount.toLocaleString('en-US')} on-chain holders`,
+      });
+    }
+  }
+
+  if (market.gtScore !== null && market.gtScore !== undefined) {
+    if (market.gtScore < 45) {
+      score -= 10;
+      evidence.push({
+        code: 'LOW_COINGECKO_GT_SCORE',
+        severity: 'MEDIUM',
+        source: 'coingecko',
+        metric: 'gtScore',
+        value: market.gtScore.toFixed(1),
+        message: `CoinGecko GeckoTerminal trust score is low (${market.gtScore.toFixed(1)} < 45)`,
+      });
+    } else {
+      evidence.push({
+        code: 'COINGECKO_GT_SCORE',
+        severity: 'INFO',
+        source: 'coingecko',
+        metric: 'gtScore',
+        value: market.gtScore.toFixed(1),
+        message: `CoinGecko GeckoTerminal trust score is ${market.gtScore.toFixed(1)}/100`,
+      });
+    }
   }
 
   const totalTxns = market.txns24hBuys + market.txns24hSells;
@@ -171,6 +310,7 @@ export function scoreTokenDiligence(
     name: market.name,
     verdict: verdictFromScore(finalScore, evidence),
     safetyScore: finalScore,
+    resolvedTop10Pct,
     market,
     onchain,
     evidence,

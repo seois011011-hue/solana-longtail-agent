@@ -2,7 +2,6 @@
 import { createInterface } from 'node:readline';
 import { pathToFileURL } from 'node:url';
 import {
-  fetchSolanaMintPricesUsd,
   fetchSolanaPools,
   fetchSolanaTokenMarket,
 } from './coingecko.js';
@@ -11,14 +10,9 @@ import {
   auditSolanaTreasury,
   scoreTokenDiligence,
 } from './risk-engine.js';
-import { auditSolanaMint, fetchSolanaWalletHoldings } from './solana-rpc.js';
+import { auditLiveWalletTreasury, screenSolanaPools } from './screener.js';
+import { auditSolanaMint } from './solana-rpc.js';
 import type { TreasuryHolding } from './types.js';
-
-const KNOWN_STABLECOINS: Record<string, string> = {
-  EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v: 'USDC',
-  Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB: 'USDT',
-  '2b1kV6DkPAnxd5ixfnxCpjxmKwqjjaYmCZfHsFu24GXo': 'PYUSD',
-};
 
 export interface JsonRpcRequest {
   jsonrpc: '2.0';
@@ -83,6 +77,18 @@ export const MCP_TOOLS = [
       },
     },
   },
+  {
+    name: 'batch_screen_solana_pools',
+    description:
+      'Scout and rank top trending or new Solana DEX pools by combining CoinGecko Onchain /info metrics and Solana RPC authority checks.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        mode: { type: 'string', enum: ['trending', 'new'], default: 'trending' },
+        limit: { type: 'number', default: 4, description: 'Pools to screen (1-6)' },
+      },
+    },
+  },
 ];
 
 async function runTool(name: string, args: Record<string, unknown>): Promise<unknown> {
@@ -119,19 +125,13 @@ async function runTool(name: string, args: Record<string, unknown>): Promise<unk
     }
     const wallet = String(args.wallet ?? '').trim();
     if (!wallet) throw new Error('Provide either holdings or wallet');
-    const balances = await fetchSolanaWalletHoldings(wallet);
-    const prices = await fetchSolanaMintPricesUsd(balances.map((b) => b.mint));
-    const holdings: TreasuryHolding[] = balances.map((b) => {
-      const stableSym = KNOWN_STABLECOINS[b.mint];
-      const priceUsd = prices[b.mint] ?? (stableSym ? 1 : 0);
-      return {
-        mint: b.mint,
-        symbol: stableSym ?? b.symbolHint ?? `${b.mint.slice(0, 4)}...`,
-        usdValue: Number((b.uiAmount * priceUsd).toFixed(2)),
-        isStablecoin: Boolean(stableSym),
-      };
-    });
-    return auditSolanaTreasury(holdings);
+    return auditLiveWalletTreasury(wallet);
+  }
+
+  if (name === 'batch_screen_solana_pools') {
+    const mode = args.mode === 'new' ? 'new' : 'trending';
+    const limit = typeof args.limit === 'number' ? args.limit : 4;
+    return screenSolanaPools(mode, limit);
   }
 
   throw new Error(`Unknown MCP tool: ${name}`);
@@ -147,7 +147,7 @@ export async function handleMcpRequest(req: JsonRpcRequest): Promise<JsonRpcResp
       result: {
         protocolVersion: '2024-11-05',
         capabilities: { tools: {} },
-        serverInfo: { name: 'solana-longtail-agent-mcp', version: '0.1.0' },
+        serverInfo: { name: 'solana-longtail-agent-mcp', version: '0.2.0' },
       },
     };
   }
