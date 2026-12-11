@@ -1,0 +1,28 @@
+{
+  "name": "solana-longtail-agent",
+  "version": "0.1.0",
+  "description": "Zero-hallucination Solana long-tail token due-diligence agent, causal move explainer, treasury risk auditor, and MCP server powered by CoinGecko API & Solana RPC",
+  "type": "module",
+  "license": "MIT",
+  "bin": {
+    "solana-longtail-agent": "./dist/cli.js",
+    "solana-longtail-mcp": "./dist/mcp-server.js"
+  },
+  "exports": {
+    ".": "./dist/index.js"
+  },
+  "scripts": {
+    "build": "tsc && node scripts/build-playground.mjs",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "cli": "node dist/cli.js",
+    "mcp": "node dist/mcp-server.js",
+    "smoke": "node dist/smoke.js"
+  },
+  "devDependencies": {
+    "@types/node": "^22.0.0",
+    "esbuild": "^0.25.0",
+    "typescript": "^5.7.3",
+    "vitest": "^3.2.4"
+  }
+}

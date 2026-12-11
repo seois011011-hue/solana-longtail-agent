@@ -1,0 +1,274 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Solana Long-Tail Agent — Data by CoinGecko API &amp; Solana RPC</title>
+  <style>
+    :root {
+      --bg: #080d14;
+      --panel: #101824;
+      --border: #233146;
+      --text: #e8eef8;
+      --muted: #93a4bd;
+      --accent: #14b8a6;
+      --safe: #10b981;
+      --caution: #f59e0b;
+      --danger: #ef4444;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: ui-sans-serif, system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.5;
+    }
+    .wrap { max-width: 1180px; margin: 0 auto; padding: 28px 20px 64px; }
+    header { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 12px; margin-bottom: 20px; }
+    h1 { margin: 0; font-size: 1.6rem; letter-spacing: -0.02em; }
+    .sub { color: var(--muted); font-size: 0.92rem; }
+    .cg-pill {
+      display: inline-flex; align-items: center; gap: 8px;
+      background: rgba(20, 184, 166, 0.14); color: #5eead4;
+      border: 1px solid var(--accent); border-radius: 999px;
+      padding: 4px 12px; font-size: 0.82rem; font-weight: 700;
+    }
+    .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 18px; }
+    @media (max-width: 900px) { .grid { grid-template-columns: 1fr; } }
+    .card {
+      background: var(--panel); border: 1px solid var(--border);
+      border-radius: 12px; padding: 18px;
+    }
+    h2 { margin: 0 0 12px; font-size: 1.05rem; color: #dbe7ff; }
+    .row { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 12px; align-items: center; }
+    button {
+      background: #1a2536; color: var(--text);
+      border: 1px solid var(--border); border-radius: 8px;
+      padding: 8px 12px; cursor: pointer; font-size: 0.84rem; font-weight: 600;
+    }
+    button:hover { border-color: var(--accent); }
+    button.primary { background: var(--accent); border-color: var(--accent); color: #052e2b; }
+    input, textarea {
+      width: 100%; background: #0a1019; color: var(--text);
+      border: 1px solid var(--border); border-radius: 8px;
+      padding: 8px 10px; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 0.82rem;
+    }
+    textarea { min-height: 110px; resize: vertical; }
+    .badge {
+      display: inline-block; padding: 4px 12px; border-radius: 999px;
+      font-weight: 700; font-size: 0.86rem;
+    }
+    .badge.SAFE { background: rgba(16, 185, 129, 0.16); color: var(--safe); border: 1px solid var(--safe); }
+    .badge.CAUTION { background: rgba(245, 158, 11, 0.16); color: var(--caution); border: 1px solid var(--caution); }
+    .badge.HIGH_RISK, .badge.AVOID { background: rgba(239, 68, 68, 0.16); color: var(--danger); border: 1px solid var(--danger); }
+    .ev {
+      border-left: 3px solid var(--accent); background: rgba(20, 184, 166, 0.07);
+      padding: 7px 10px; margin-bottom: 8px; border-radius: 0 6px 6px 0; font-size: 0.84rem;
+    }
+    .ev.HIGH { border-left-color: var(--danger); background: rgba(239, 68, 68, 0.09); }
+    .ev.MEDIUM { border-left-color: var(--caution); background: rgba(245, 158, 11, 0.09); }
+    .pool-item {
+      display: flex; justify-content: space-between; align-items: center; gap: 10px;
+      border-bottom: 1px solid var(--border); padding: 8px 0; font-size: 0.84rem;
+    }
+    pre {
+      background: #0a1019; border: 1px solid var(--border); border-radius: 8px;
+      padding: 10px; overflow: auto; font-size: 0.78rem; max-height: 220px;
+    }
+    a { color: #5eead4; }
+    footer { margin-top: 24px; color: var(--muted); font-size: 0.85rem; text-align: center; }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <header>
+      <div>
+        <h1>Solana Long-Tail Agent</h1>
+        <div class="sub">Zero-hallucination token diligence, causal move explainer &amp; treasury risk auditor</div>
+      </div>
+      <div class="row" style="margin:0;">
+        <span class="cg-pill">Data by CoinGecko API</span>
+        <a href="https://github.com/seois011011-hue/solana-longtail-agent" target="_blank" rel="noopener">GitHub Repo</a>
+      </div>
+    </header>
+
+    <div class="grid">
+      <section class="card">
+        <h2>1. Solana Long-Tail Pool Scout (Data by CoinGecko API)</h2>
+        <div class="row">
+          <button id="scoutTrendingBtn" class="primary" type="button">Scout Trending Pools</button>
+          <button id="scoutNewBtn" type="button">Scout New Pools</button>
+          <span id="scoutStatus" class="sub"></span>
+        </div>
+        <div id="poolsList"></div>
+
+        <h2 style="margin-top:18px;">2. Token Due Diligence &amp; "Why Did It Move?"</h2>
+        <div class="row">
+          <button type="button" data-mint-key="JUP">Inspect JUP</button>
+          <button type="button" data-mint-key="BONK">Inspect BONK</button>
+          <button type="button" data-mint-key="WIF">Inspect WIF</button>
+        </div>
+        <div class="row">
+          <input id="mintInput" value="JUPyiwrYJFskUPiHa7hkeR8VUtAeFoSYbKedZNsDvCN" style="flex:1;" />
+          <button id="auditMintBtn" class="primary" type="button">Audit Mint</button>
+        </div>
+        <div id="diligenceMeta" class="sub" style="margin-bottom:8px;"></div>
+        <div id="diligenceHeader" class="row" style="justify-content:space-between;">
+          <strong id="tokenTitle">—</strong>
+          <span id="verdictBadge" class="badge SAFE">SAFE</span>
+        </div>
+        <div id="evidenceBox"></div>
+        <div class="row" style="margin-top:10px;">
+          <button id="copyMemoBtn" type="button">Copy Grounded Markdown Memo</button>
+          <span id="copyStatus" class="sub"></span>
+        </div>
+      </section>
+
+      <section class="card">
+        <h2>3. Causal Attribution ("Why Did It Move?")</h2>
+        <div id="moveSummary" class="ev">Run an inspection to compute orderflow &amp; turnover drivers.</div>
+        <div id="moveCauses"></div>
+
+        <h2 style="margin-top:18px;">4. Treasury Runway &amp; Concentration Auditor</h2>
+        <div class="sub" style="margin-bottom:6px;">Paste JSON holdings (`symbol`, `usdValue`, `isStablecoin`, `reserveUsd`, `mintAuthorityActive`):</div>
+        <textarea id="treasuryInput"></textarea>
+        <div class="row" style="margin-top:8px;">
+          <button id="auditTreasuryBtn" class="primary" type="button">Audit Treasury Policy</button>
+          <span id="treasuryBadge" class="badge CAUTION">CAUTION</span>
+        </div>
+        <pre id="treasuryOut"></pre>
+      </section>
+    </div>
+
+    <footer>
+      Attribution: <strong>Data by CoinGecko API</strong> &amp; live Solana Mainnet-Beta JSON-RPC · Built for Superteam × CoinGecko Long Tail Hackathon
+    </footer>
+  </div>
+
+  <script src="./agent-bundle.js"></script>
+  <script>
+    const agent = window.SolanaLongTailAgent;
+    const poolsList = document.getElementById('poolsList');
+    const scoutStatus = document.getElementById('scoutStatus');
+    const mintInput = document.getElementById('mintInput');
+    const diligenceMeta = document.getElementById('diligenceMeta');
+    const tokenTitle = document.getElementById('tokenTitle');
+    const verdictBadge = document.getElementById('verdictBadge');
+    const evidenceBox = document.getElementById('evidenceBox');
+    const moveSummary = document.getElementById('moveSummary');
+    const moveCauses = document.getElementById('moveCauses');
+    const copyStatus = document.getElementById('copyStatus');
+    const treasuryInput = document.getElementById('treasuryInput');
+    const treasuryBadge = document.getElementById('treasuryBadge');
+    const treasuryOut = document.getElementById('treasuryOut');
+    let latestDiligence = null;
+
+    treasuryInput.value = JSON.stringify([
+      { mint: 'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v', symbol: 'USDC', usdValue: 15000, isStablecoin: true },
+      { mint: 'JUPyiwrYJFskUPiHa7hkeR8VUtAeFoSYbKedZNsDvCN', symbol: 'JUP', usdValue: 75000, isStablecoin: false, reserveUsd: 12000000 },
+      { mint: 'LongTailDemoMint111111111111111111111111111', symbol: 'MEME', usdValue: 20000, isStablecoin: false, reserveUsd: 9500, mintAuthorityActive: true }
+    ], null, 2);
+
+    function renderDiligence(res) {
+      latestDiligence = res;
+      const d = res.diligence;
+      const m = res.moveAttribution;
+      tokenTitle.textContent = `${d.symbol} (${d.name}) — Score ${d.safetyScore}/100`;
+      verdictBadge.textContent = d.verdict;
+      verdictBadge.className = `badge ${d.verdict}`;
+      diligenceMeta.textContent = `${res.attribution} | Mode: ${res.sourceMode} | Reserve: $${d.market.reserveUsd.toFixed(0)} | MintAuth: ${d.onchain.mintAuthority || 'revoked'} | FreezeAuth: ${d.onchain.freezeAuthority || 'revoked'} | Top10: ${d.onchain.top10Pct ?? 'n/a'}%`;
+
+      evidenceBox.innerHTML = d.evidence
+        .map((e) => `<div class="ev ${e.severity}"><strong>[${e.code}]</strong> (${e.source}) — ${e.message}</div>`)
+        .join('');
+
+      moveSummary.textContent = `${m.summary} [${m.attribution}]`;
+      moveCauses.innerHTML = m.causes
+        .map((c) => `<div class="ev ${c.severity}"><strong>${c.metric}:</strong> ${c.value} — ${c.message}</div>`)
+        .join('');
+    }
+
+    async function inspectMint(mint) {
+      diligenceMeta.textContent = 'Querying CoinGecko Onchain API & Solana Mainnet RPC...';
+      const res = await agent.runLiveOrGroundedDiligence(mint);
+      renderDiligence(res);
+    }
+
+    async function loadPools(mode) {
+      scoutStatus.textContent = `Fetching ${mode} Solana pools (Data by CoinGecko API)...`;
+      try {
+        const pools = await agent.fetchSolanaPools(mode, 6);
+        scoutStatus.textContent = `Loaded ${pools.length} ${mode} pools`;
+        poolsList.innerHTML = pools.map((p) => `
+          <div class="pool-item">
+            <div>
+              <strong>${p.pairName}</strong> (${p.dexName})<br />
+              <span class="sub">Liq: $${p.reserveUsd.toFixed(0)} | Vol24h: $${p.volume24hUsd.toFixed(0)} | 24h: ${p.priceChange24hPct.toFixed(1)}%</span>
+            </div>
+            <button type="button" data-audit-mint="${p.baseTokenMint}">Audit</button>
+          </div>
+        `).join('');
+        poolsList.querySelectorAll('button[data-audit-mint]').forEach((btn) => {
+          btn.addEventListener('click', () => {
+            const m = btn.getAttribute('data-audit-mint');
+            mintInput.value = m;
+            inspectMint(m);
+          });
+        });
+      } catch (err) {
+        scoutStatus.textContent = `Scout error: ${err.message || err}`;
+      }
+    }
+
+    function runTreasuryAudit() {
+      try {
+        const holdings = JSON.parse(treasuryInput.value);
+        const report = agent.auditSolanaTreasury(holdings);
+        treasuryBadge.textContent = report.verdict;
+        treasuryBadge.className = `badge ${report.verdict}`;
+        treasuryOut.textContent = JSON.stringify(report, null, 2);
+      } catch (err) {
+        treasuryOut.textContent = `JSON error: ${err.message || err}`;
+      }
+    }
+
+    async function copyMemo() {
+      if (!latestDiligence) return;
+      const d = latestDiligence.diligence;
+      const md = [
+        `### Solana Long-Tail Diligence: ${d.symbol} (${d.mint})`,
+        `- Attribution: ${d.attribution}`,
+        `- Verdict: **${d.verdict}** (Safety Score: ${d.safetyScore}/100)`,
+        `- Liquidity: $${d.market.reserveUsd.toFixed(2)} | 24h Volume: $${d.market.volume24hUsd.toFixed(2)}`,
+        `- Mint Authority: ${d.onchain.mintAuthority || 'Revoked'} | Freeze Authority: ${d.onchain.freezeAuthority || 'Revoked'}`,
+        `- Causal Driver: ${latestDiligence.moveAttribution.summary}`,
+        ...d.evidence.map((e) => `  - [${e.severity}] ${e.code}: ${e.message}`),
+      ].join('\n');
+      try {
+        await navigator.clipboard.writeText(md);
+        copyStatus.textContent = 'Copied memo!';
+      } catch {
+        copyStatus.textContent = 'Clipboard blocked';
+      }
+    }
+
+    document.getElementById('scoutTrendingBtn').addEventListener('click', () => loadPools('trending'));
+    document.getElementById('scoutNewBtn').addEventListener('click', () => loadPools('new'));
+    document.getElementById('auditMintBtn').addEventListener('click', () => inspectMint(mintInput.value.trim()));
+    document.getElementById('auditTreasuryBtn').addEventListener('click', runTreasuryAudit);
+    document.getElementById('copyMemoBtn').addEventListener('click', copyMemo);
+    document.querySelectorAll('button[data-mint-key]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const m = agent.PRESET_MINTS[btn.getAttribute('data-mint-key')];
+        mintInput.value = m;
+        inspectMint(m);
+      });
+    });
+
+    runTreasuryAudit();
+    inspectMint(mintInput.value);
+    loadPools('trending');
+  </script>
+</body>
+</html>
